@@ -1,0 +1,31 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.getenv("DATA_DIR", str(ROOT_DIR / "data" / "twiggy_genie_v1")))
+DB_PATH = Path(os.getenv("DB_PATH", str(ROOT_DIR / "twiggy.db")))
+
+TOKEN_TTL_HOURS = int(os.getenv("TOKEN_TTL_HOURS", "72"))
+CONFIRMATION_TTL_MINUTES = int(os.getenv("CONFIRMATION_TTL_MINUTES", "10"))
+HIGH_VALUE_RECONFIRM_THRESHOLD = int(os.getenv("HIGH_VALUE_RECONFIRM_THRESHOLD", "2000"))
+
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+    if origin.strip()
+]
+
+# Default city centers used to compute distance-based ETA when user has no exact lat/lng
+CITY_CENTERS: dict[str, tuple[float, float]] = {
+    "Bengaluru": (12.9716, 77.5946),
+    "Mumbai": (19.0760, 72.8777),
+    "Delhi": (28.6139, 77.2090),
+    "Hyderabad": (17.3850, 78.4867),
+    "Chennai": (13.0827, 80.2707),
+    "Pune": (18.5204, 73.8567),
+}
