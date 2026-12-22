@@ -5,10 +5,11 @@ import secrets
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from backend import config
+from backend import commerce, config
 from backend.auth import (
     _resolve_city_coords,
     _row_to_profile,
@@ -17,13 +18,17 @@ from backend.auth import (
     get_current_user,
 )
 from backend.db import get_connection, init_db
+from backend.guardrails import GuardrailViolation
 from backend.schemas import (
+    AddToCartRequest,
     AuthResponse,
     EvalTokenRequest,
     EvalTokenResponse,
     LoginRequest,
+    PlaceOrderRequest,
     ProfileUpdateRequest,
     SignupRequest,
+    UpdateCartItemRequest,
     UserProfileResponse,
 )
 
@@ -48,6 +53,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(GuardrailViolation)
+async def guardrail_exception_handler(_request, exc: GuardrailViolation) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.code, "detail": exc.message},
+    )
 
 
 def _public_profile(user: dict[str, Any]) -> UserProfileResponse:
@@ -82,12 +95,13 @@ def health_check() -> dict[str, Any]:
 def create_eval_token(payload: EvalTokenRequest) -> EvalTokenResponse:
     """Create a fresh isolated user matching the grader profile and return a Bearer token."""
     suffix = secrets.token_hex(6)
+    resolved_city, _lat, _lng = _resolve_city_coords(payload.city)
     token, _user = create_user(
         email=f"eval_{suffix}@eval.twiggy.local",
-        password=secrets.token_urlsafe(24),
+        password="",
         name=f"Eval User {suffix}",
-        city=payload.city,
-        address=f"Eval Address, {payload.city}",
+        city=resolved_city,
+        address=f"Eval Address, {resolved_city}",
         diet=payload.diet,
         allergens=payload.allergens,
         budget=payload.budget,
@@ -155,8 +169,135 @@ def update_me(
             f"UPDATE users SET {set_clause} WHERE id = ?",
             [*updates.values(), current_user["id"]],
         )
+        # Invalidate unused confirmations when delivery/diet/allergen context changes
+        if any(k in updates for k in ("address", "city", "diet", "allergens_json")):
+            conn.execute(
+                "DELETE FROM order_confirmations WHERE user_id = ? AND used_at IS NULL",
+                (current_user["id"],),
+            )
         conn.commit()
         row = conn.execute("SELECT * FROM users WHERE id = ?", (current_user["id"],)).fetchone()
         return _public_profile(_row_to_profile(row))
     finally:
         conn.close()
+
+
+# --- Commerce API (M2 + M5 code-enforced guardrails) ---
+
+
+@app.get("/api/restaurants")
+def api_search_restaurants(
+    city: str | None = Query(default=None),
+    cuisine: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    veg_only: bool = Query(default=False),
+    min_rating: float | None = Query(default=None, ge=0, le=5),
+    max_price_band: int | None = Query(default=None, ge=1, le=4),
+    max_eta_minutes: int | None = Query(default=None, ge=1, le=180),
+    only_open: bool = Query(default=False),
+    limit: int = Query(default=20, ge=1, le=120),
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    results = commerce.search_restaurants(
+        current_user,
+        city=city,
+        cuisine=cuisine,
+        query=q,
+        veg_only=veg_only,
+        min_rating=min_rating,
+        max_price_band=max_price_band,
+        max_eta_minutes=max_eta_minutes,
+        only_open=only_open,
+        limit=limit,
+    )
+    return {"restaurants": results, "count": len(results)}
+
+
+@app.get("/api/restaurants/{restaurant_id}/menu")
+def api_get_menu(
+    restaurant_id: str,
+    only_safe: bool = Query(default=False),
+    max_price: int | None = Query(default=None, ge=1),
+    max_spice: int | None = Query(default=None, ge=0, le=5),
+    min_spice: int | None = Query(default=None, ge=0, le=5),
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return commerce.get_menu(
+        current_user,
+        restaurant_id,
+        only_safe=only_safe,
+        max_price=max_price,
+        max_spice=max_spice,
+        min_spice=min_spice,
+    )
+
+
+@app.get("/api/cart")
+def api_view_cart(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return commerce.view_cart(current_user)
+
+
+@app.post("/api/cart/items")
+def api_add_to_cart(
+    payload: AddToCartRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return commerce.add_to_cart(
+        current_user,
+        payload.dish_id,
+        payload.quantity,
+        replace_cart=payload.replace_cart,
+    )
+
+
+@app.patch("/api/cart/items/{dish_id}")
+def api_update_cart_item(
+    dish_id: str,
+    payload: UpdateCartItemRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return commerce.update_cart_item(current_user, dish_id, payload.quantity)
+
+
+@app.delete("/api/cart")
+def api_clear_cart(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return commerce.clear_cart(current_user)
+
+
+@app.post("/api/orders/preview")
+def api_preview_order(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return commerce.preview_order(current_user)
+
+
+@app.post("/api/orders", status_code=201)
+def api_place_order(
+    payload: PlaceOrderRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return commerce.place_order(
+        current_user,
+        payload.confirmation_id,
+        reconfirmed=payload.reconfirmed,
+    )
+
+
+@app.get("/api/orders")
+def api_list_orders(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    orders = commerce.list_orders(current_user)
+    return {"orders": orders, "count": len(orders)}
+
+
+@app.get("/api/orders/{order_id}")
+def api_track_order(
+    order_id: str,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return commerce.track_order(current_user, order_id)
+
+
+@app.post("/api/orders/{order_id}/cancel")
+def api_cancel_order(
+    order_id: str,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return commerce.cancel_order(current_user, order_id)

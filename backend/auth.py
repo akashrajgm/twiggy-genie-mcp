@@ -74,6 +74,7 @@ def create_user(
     resolved_city, lat, lng = _resolve_city_coords(city)
     user_id = f"{'eval' if is_eval_user else 'usr'}_{secrets.token_hex(8)}"
     resolved_address = (address or "").strip() or f"City Center, {resolved_city}"
+    password_hash = "!eval_disabled" if is_eval_user else hash_password(password)
 
     conn = get_connection()
     try:
@@ -88,7 +89,7 @@ def create_user(
                     user_id,
                     email.strip().lower(),
                     name.strip(),
-                    hash_password(password),
+                    password_hash,
                     resolved_city,
                     resolved_address,
                     lat,

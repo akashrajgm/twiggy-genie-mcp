@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS order_confirmations (
     confirmation_id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
     restaurant_id TEXT NOT NULL,
+    delivery_address TEXT NOT NULL,
     cart_snapshot_json TEXT NOT NULL,
     total_amount INTEGER NOT NULL,
     requires_reconfirm INTEGER NOT NULL DEFAULT 0,

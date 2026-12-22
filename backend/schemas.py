@@ -22,14 +22,14 @@ class EvalTokenRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     diet: DietType = "veg"
-    allergens: list[str] = Field(default_factory=list)
-    city: str = "Bengaluru"
+    allergens: list[str] = Field(default_factory=list, max_length=30)
+    city: str = Field(default="Bengaluru", min_length=1, max_length=64)
     budget: int = Field(default=500, ge=0, le=100000)
 
     @field_validator("allergens")
     @classmethod
     def clean_allergens(cls, v: list[str]) -> list[str]:
-        return normalize_allergens(v)
+        return normalize_allergens([item[:64] for item in v])
 
 
 class EvalTokenResponse(BaseModel):
@@ -54,10 +54,28 @@ class SignupRequest(BaseModel):
             raise ValueError("A valid email address is required.")
         return val
 
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, v: str) -> str:
+        val = v.strip()
+        if not val:
+            raise ValueError("Name cannot be blank.")
+        return val
+
+    @field_validator("address")
+    @classmethod
+    def clean_address(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        val = v.strip()
+        if not val:
+            raise ValueError("Address cannot be blank.")
+        return val
+
     @field_validator("allergens")
     @classmethod
     def clean_allergens(cls, v: list[str]) -> list[str]:
-        return normalize_allergens(v)
+        return normalize_allergens([item[:64] for item in v])
 
 
 class LoginRequest(BaseModel):
@@ -78,10 +96,20 @@ class ProfileUpdateRequest(BaseModel):
     allergens: list[str] | None = None
     budget: int | None = Field(default=None, ge=0, le=100000)
 
+    @field_validator("name", "address")
+    @classmethod
+    def clean_non_blank(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        val = v.strip()
+        if not val:
+            raise ValueError("Field cannot be blank.")
+        return val
+
     @field_validator("allergens")
     @classmethod
     def clean_allergens(cls, v: list[str] | None) -> list[str] | None:
-        return normalize_allergens(v) if v is not None else None
+        return normalize_allergens([item[:64] for item in v]) if v is not None else None
 
 
 class UserProfileResponse(BaseModel):
@@ -98,3 +126,19 @@ class UserProfileResponse(BaseModel):
 class AuthResponse(BaseModel):
     token: str
     user: UserProfileResponse
+
+
+class AddToCartRequest(BaseModel):
+    dish_id: str = Field(min_length=1, max_length=32)
+    quantity: int = Field(default=1, ge=1, le=50)
+    replace_cart: bool = False
+
+
+class UpdateCartItemRequest(BaseModel):
+    quantity: int = Field(ge=0, le=50)
+
+
+class PlaceOrderRequest(BaseModel):
+    confirmation_id: str = Field(min_length=1, max_length=128)
+    reconfirmed: bool = False
+
