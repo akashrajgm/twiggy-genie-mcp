@@ -14,9 +14,11 @@ from backend.mcp_server import _current_mcp_user, mcp
 
 # Approximate published free/low-tier pricing (USD per 1M tokens) for honest eval cost estimates
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
+    "gemini-3.5-flash-lite": (0.10, 0.40),
+    "gemini-3.5-flash": (0.15, 0.60),
     "gemini-2.5-flash": (0.15, 0.60),
-    "gemini-2.0-flash": (0.10, 0.40),
-    "llama-3.3-70b-versatile": (0.59, 0.79),
+    "openai/gpt-oss-120b": (0.15, 0.60),
+    "openai/gpt-oss-20b": (0.08, 0.30),
 }
 
 # Explicit confirmation detector (only used to gate place_order in code — never trusts LLM alone)
