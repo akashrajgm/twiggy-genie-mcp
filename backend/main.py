@@ -19,6 +19,7 @@ from backend.auth import (
 )
 from backend.db import get_connection, init_db
 from backend.guardrails import GuardrailViolation
+from backend.mcp_server import mcp, reset_session_manager
 from backend.schemas import (
     AddToCartRequest,
     AuthResponse,
@@ -36,26 +37,20 @@ from backend.schemas import (
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    yield
+    _mcp_router.mcp_app = reset_session_manager()
+    async with mcp.session_manager.run():
+        yield
 
 
-app = FastAPI(
+api_app = FastAPI(
     title="Twiggy Genie API",
     version="0.1.0",
     description="Food ordering Commerce API and MCP server for India AI Open Round 2.",
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=config.CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
-
-@app.exception_handler(GuardrailViolation)
+@api_app.exception_handler(GuardrailViolation)
 async def guardrail_exception_handler(_request, exc: GuardrailViolation) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,
@@ -76,7 +71,7 @@ def _public_profile(user: dict[str, Any]) -> UserProfileResponse:
     )
 
 
-@app.get("/health")
+@api_app.get("/health")
 def health_check() -> dict[str, Any]:
     conn = get_connection()
     try:
@@ -91,7 +86,7 @@ def health_check() -> dict[str, Any]:
         conn.close()
 
 
-@app.post("/api/eval/token", response_model=EvalTokenResponse)
+@api_app.post("/api/eval/token", response_model=EvalTokenResponse)
 def create_eval_token(payload: EvalTokenRequest) -> EvalTokenResponse:
     """Create a fresh isolated user matching the grader profile and return a Bearer token."""
     suffix = secrets.token_hex(6)
@@ -110,7 +105,7 @@ def create_eval_token(payload: EvalTokenRequest) -> EvalTokenResponse:
     return EvalTokenResponse(token=token)
 
 
-@app.post("/api/auth/signup", response_model=AuthResponse, status_code=201)
+@api_app.post("/api/auth/signup", response_model=AuthResponse, status_code=201)
 def signup(payload: SignupRequest) -> AuthResponse:
     token, user = create_user(
         email=payload.email,
@@ -126,18 +121,18 @@ def signup(payload: SignupRequest) -> AuthResponse:
     return AuthResponse(token=token, user=user)
 
 
-@app.post("/api/auth/login", response_model=AuthResponse)
+@api_app.post("/api/auth/login", response_model=AuthResponse)
 def login(payload: LoginRequest) -> AuthResponse:
     token, user = authenticate_user(payload.email, payload.password)
     return AuthResponse(token=token, user=user)
 
 
-@app.get("/api/auth/me", response_model=UserProfileResponse)
+@api_app.get("/api/auth/me", response_model=UserProfileResponse)
 def get_me(current_user: dict[str, Any] = Depends(get_current_user)) -> UserProfileResponse:
     return _public_profile(current_user)
 
 
-@app.patch("/api/auth/me", response_model=UserProfileResponse)
+@api_app.patch("/api/auth/me", response_model=UserProfileResponse)
 def update_me(
     payload: ProfileUpdateRequest,
     current_user: dict[str, Any] = Depends(get_current_user),
@@ -185,7 +180,7 @@ def update_me(
 # --- Commerce API (M2 + M5 code-enforced guardrails) ---
 
 
-@app.get("/api/restaurants")
+@api_app.get("/api/restaurants")
 def api_search_restaurants(
     city: str | None = Query(default=None),
     cuisine: str | None = Query(default=None),
@@ -213,7 +208,7 @@ def api_search_restaurants(
     return {"restaurants": results, "count": len(results)}
 
 
-@app.get("/api/restaurants/{restaurant_id}/menu")
+@api_app.get("/api/restaurants/{restaurant_id}/menu")
 def api_get_menu(
     restaurant_id: str,
     only_safe: bool = Query(default=False),
@@ -232,12 +227,12 @@ def api_get_menu(
     )
 
 
-@app.get("/api/cart")
+@api_app.get("/api/cart")
 def api_view_cart(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return commerce.view_cart(current_user)
 
 
-@app.post("/api/cart/items")
+@api_app.post("/api/cart/items")
 def api_add_to_cart(
     payload: AddToCartRequest,
     current_user: dict[str, Any] = Depends(get_current_user),
@@ -250,7 +245,7 @@ def api_add_to_cart(
     )
 
 
-@app.patch("/api/cart/items/{dish_id}")
+@api_app.patch("/api/cart/items/{dish_id}")
 def api_update_cart_item(
     dish_id: str,
     payload: UpdateCartItemRequest,
@@ -259,17 +254,17 @@ def api_update_cart_item(
     return commerce.update_cart_item(current_user, dish_id, payload.quantity)
 
 
-@app.delete("/api/cart")
+@api_app.delete("/api/cart")
 def api_clear_cart(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return commerce.clear_cart(current_user)
 
 
-@app.post("/api/orders/preview")
+@api_app.post("/api/orders/preview")
 def api_preview_order(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return commerce.preview_order(current_user)
 
 
-@app.post("/api/orders", status_code=201)
+@api_app.post("/api/orders", status_code=201)
 def api_place_order(
     payload: PlaceOrderRequest,
     current_user: dict[str, Any] = Depends(get_current_user),
@@ -281,13 +276,13 @@ def api_place_order(
     )
 
 
-@app.get("/api/orders")
+@api_app.get("/api/orders")
 def api_list_orders(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     orders = commerce.list_orders(current_user)
     return {"orders": orders, "count": len(orders)}
 
 
-@app.get("/api/orders/{order_id}")
+@api_app.get("/api/orders/{order_id}")
 def api_track_order(
     order_id: str,
     current_user: dict[str, Any] = Depends(get_current_user),
@@ -295,9 +290,41 @@ def api_track_order(
     return commerce.track_order(current_user, order_id)
 
 
-@app.post("/api/orders/{order_id}/cancel")
+@api_app.post("/api/orders/{order_id}/cancel")
 def api_cancel_order(
     order_id: str,
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     return commerce.cancel_order(current_user, order_id)
+
+
+class _MCPPathRouter:
+    """Route /mcp and /mcp/ straight to mcp_asgi_app with zero 307 redirects."""
+
+    def __init__(self, fastapi_app: FastAPI, mcp_app: Any) -> None:
+        self.fastapi_app = fastapi_app
+        self.mcp_app = mcp_app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope.get("path") in ("/mcp", "/mcp/"):
+            rewritten = dict(scope)
+            rewritten["path"] = "/"
+            rewritten["raw_path"] = b"/"
+            await self.mcp_app(rewritten, receive, send)
+            return
+        await self.fastapi_app(scope, receive, send)
+
+
+_mcp_router = _MCPPathRouter(api_app, None)
+
+# Outer CORSMiddleware covers BOTH FastAPI REST routes AND /mcp Streamable HTTP.
+# `app` itself is the full ASGI entrypoint so standard `uvicorn backend.main:app` serves both.
+app = CORSMiddleware(
+    _mcp_router,
+    allow_origins=config.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Mcp-Session-Id", "MCP-Protocol-Version"],
+    expose_headers=["Mcp-Session-Id"],
+)
+asgi_app = app
