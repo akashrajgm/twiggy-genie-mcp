@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from backend import commerce, config
+from backend import agent, commerce, config
 from backend.auth import (
     _resolve_city_coords,
     _row_to_profile,
@@ -23,6 +23,7 @@ from backend.mcp_server import mcp, reset_session_manager
 from backend.schemas import (
     AddToCartRequest,
     AuthResponse,
+    ChatRequest,
     EvalTokenRequest,
     EvalTokenResponse,
     LoginRequest,
@@ -296,6 +297,25 @@ def api_cancel_order(
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     return commerce.cancel_order(current_user, order_id)
+
+
+# --- Genie Agent Chat (M4) ---
+
+
+@api_app.post("/api/chat")
+def api_chat(
+    payload: ChatRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return agent.run_agent_turn(current_user, payload.message)
+
+
+@api_app.delete("/api/chat/session")
+def api_reset_chat_session(
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, str]:
+    agent.reset_session(current_user["id"])
+    return {"status": "reset"}
 
 
 class _MCPPathRouter:

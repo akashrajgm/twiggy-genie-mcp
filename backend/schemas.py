@@ -142,3 +142,15 @@ class PlaceOrderRequest(BaseModel):
     confirmation_id: str = Field(min_length=1, max_length=128)
     reconfirmed: bool = False
 
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("message")
+    @classmethod
+    def clean_message(cls, v: str) -> str:
+        val = v.strip()
+        if not val:
+            raise ValueError("Message cannot be blank.")
+        return val
+
