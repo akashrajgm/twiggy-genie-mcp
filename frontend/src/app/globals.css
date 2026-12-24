@@ -1,0 +1,199 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background: #f6f7f9;
+  color: #1e3a5f;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+
+@keyframes genie-bounce {
+  0%, 80%, 100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  40% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+.genie-dot {
+  animation: genie-bounce 1.2s infinite ease-in-out;
+}
+.genie-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+.genie-dot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+/* --- Frame-by-frame Outline-First -> Color-Fill Order Success Animation --- */
+@keyframes genie-modal-in {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.genie-modal-in {
+  animation: genie-modal-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes genie-stroke-draw {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes genie-fill-white {
+  0% { fill: rgba(255, 255, 255, 0); }
+  100% { fill: rgba(255, 255, 255, 1); }
+}
+@keyframes genie-fill-sapphire {
+  0% { fill: rgba(30, 58, 95, 0); }
+  100% { fill: rgba(30, 58, 95, 1); }
+}
+@keyframes genie-fill-gold {
+  0% { fill: rgba(245, 176, 65, 0); }
+  100% { fill: rgba(245, 176, 65, 1); }
+}
+@keyframes genie-fill-emerald {
+  0% { fill: rgba(16, 185, 129, 0); }
+  100% { fill: rgba(16, 185, 129, 1); }
+}
+@keyframes genie-fill-cream {
+  0% { fill: rgba(246, 241, 232, 0); }
+  100% { fill: rgba(246, 241, 232, 1); }
+}
+@keyframes genie-fill-saffron {
+  0% { fill: rgba(217, 119, 6, 0); }
+  100% { fill: rgba(217, 119, 6, 1); }
+}
+@keyframes genie-fill-emerald-soft {
+  0% { fill: rgba(110, 231, 183, 0); }
+  100% { fill: rgba(110, 231, 183, 1); }
+}
+
+.genie-fill-cream {
+  fill: rgba(246, 241, 232, 0);
+  animation:
+    genie-stroke-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) 260ms forwards,
+    genie-fill-cream 380ms ease-out 920ms forwards !important;
+}
+.genie-fill-white {
+  fill: rgba(255, 255, 255, 0);
+  animation:
+    genie-stroke-draw 480ms cubic-bezier(0.22, 1, 0.36, 1) 420ms forwards,
+    genie-fill-white 420ms ease-out 980ms forwards !important;
+}
+.genie-fill-saffron {
+  fill: rgba(217, 119, 6, 0);
+  animation:
+    genie-stroke-draw 460ms cubic-bezier(0.22, 1, 0.36, 1) 480ms forwards,
+    genie-fill-saffron 420ms ease-out 1000ms forwards !important;
+}
+.genie-fill-emerald-soft {
+  fill: rgba(110, 231, 183, 0);
+  animation:
+    genie-stroke-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) 540ms forwards,
+    genie-fill-emerald-soft 420ms ease-out 1020ms forwards !important;
+}
+@keyframes genie-fade-in {
+  0% { opacity: 0; }
+  100% { opacity: 0.85; }
+}
+@keyframes genie-halo-in {
+  0% { opacity: 0; transform: scale(0.8); }
+  100% { opacity: 1; transform: scale(1.04); }
+}
+@keyframes genie-text-rise {
+  0% { opacity: 0; transform: translateY(10px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+.genie-draw-ring {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  fill: rgba(255, 255, 255, 0);
+  animation:
+    genie-stroke-draw 600ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards,
+    genie-fill-white 420ms ease-out 780ms forwards;
+}
+.genie-draw-platter {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  fill: rgba(245, 176, 65, 0);
+  animation:
+    genie-stroke-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) 260ms forwards,
+    genie-fill-gold 380ms ease-out 920ms forwards;
+}
+.genie-draw-dome {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  fill: rgba(30, 58, 95, 0);
+  animation:
+    genie-stroke-draw 520ms cubic-bezier(0.22, 1, 0.36, 1) 420ms forwards,
+    genie-fill-sapphire 480ms ease-out 980ms forwards;
+}
+.genie-draw-knob {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  fill: rgba(245, 176, 65, 0);
+  animation:
+    genie-stroke-draw 300ms cubic-bezier(0.22, 1, 0.36, 1) 680ms forwards,
+    genie-fill-gold 350ms ease-out 1040ms forwards;
+}
+.genie-draw-steam-1 {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: genie-stroke-draw 380ms ease-out 860ms forwards;
+}
+.genie-draw-steam-2 {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: genie-stroke-draw 380ms ease-out 960ms forwards;
+}
+.genie-draw-steam-3 {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: genie-stroke-draw 380ms ease-out 1060ms forwards;
+}
+.genie-shine {
+  opacity: 0;
+  animation: genie-fade-in 380ms ease-out 1240ms forwards;
+}
+.genie-halo {
+  opacity: 0;
+  animation: genie-halo-in 650ms ease-out 1050ms forwards;
+}
+.genie-draw-badge {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  fill: rgba(16, 185, 129, 0);
+  animation:
+    genie-stroke-draw 360ms cubic-bezier(0.22, 1, 0.36, 1) 1100ms forwards,
+    genie-fill-emerald 320ms ease-out 1340ms forwards;
+}
+.genie-draw-tick {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: genie-stroke-draw 340ms cubic-bezier(0.22, 1, 0.36, 1) 1460ms forwards;
+}
+.genie-text-rise {
+  opacity: 0;
+  animation: genie-text-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) 1320ms forwards;
+}
