@@ -294,3 +294,21 @@ def test_red_team_zero_qty_cleanup_and_blank_fields(client):
     assert cleared.status_code == 200
     assert cleared.json()["restaurant"] is None
     assert cleared.json()["item_count"] == 0
+
+
+def test_add_to_cart_set_quantity_prevents_double_counting(client):
+    from backend import commerce
+    from backend.auth import get_user_by_token
+
+    tok = client.post("/api/eval/token", json={"diet": "veg", "city": "Bengaluru"}).json()["token"]
+    user = get_user_by_token(tok)
+    safe_dish = _find_dish(lambda d: d["is_open"] == 1 and d["veg_type"] == "veg" and d["allergens_json"] == "[]")
+
+    c1 = commerce.add_to_cart(user, safe_dish["id"], quantity=5)
+    assert c1["item_count"] == 5
+    # set_quantity=True MUST set exact quantity (5), never sum to 10!
+    c2 = commerce.add_to_cart(user, safe_dish["id"], quantity=5, set_quantity=True)
+    assert c2["item_count"] == 5
+    # Lowering quantity with set_quantity=True works cleanly too
+    c3 = commerce.add_to_cart(user, safe_dish["id"], quantity=2, set_quantity=True)
+    assert c3["item_count"] == 2

@@ -139,15 +139,23 @@ def add_to_cart(
     dish_id: Annotated[str, Field(min_length=1, max_length=32, description="Dish ID, e.g. D0001")],
     quantity: Annotated[int, Field(ge=1, le=50)] = 1,
     replace_cart: bool = False,
+    set_quantity: bool = False,
 ) -> types.CallToolResult:
-    """Add a dish to the authenticated user's cart.
+    """Add a dish to the authenticated user's cart (or set exact quantity with set_quantity=True).
 
-    Code-enforced guardrails block closed restaurants, diet violations (veg/jain/eggetarian),
-    and dishes containing any of the user's listed allergens.
+    Use set_quantity=True when changing an existing item's count (e.g., 'make it 5' or fixing a count)
+    so it does NOT add on top of the previous quantity. Code-enforced guardrails block closed
+    restaurants, diet violations (veg/jain/eggetarian), and dishes containing user allergens.
     """
     try:
         user = _require_user()
-        cart = commerce.add_to_cart(user, dish_id, quantity=quantity, replace_cart=replace_cart)
+        cart = commerce.add_to_cart(
+            user,
+            dish_id,
+            quantity=quantity,
+            replace_cart=replace_cart,
+            set_quantity=set_quantity,
+        )
         return _ok(cart)
     except GuardrailViolation as exc:
         return _err(exc)

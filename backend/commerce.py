@@ -156,6 +156,39 @@ def search_restaurants(
             results.append(item)
             if len(results) >= max(1, min(limit, 120)):
                 break
+
+        # Attach a compact preview of safe matching dishes so agents don't need 18 get_menu calls
+        if results:
+            rest_ids = [r["id"] for r in results]
+            placeholders = ",".join("?" for _ in rest_ids)
+            dish_rows = conn.execute(
+                f"SELECT * FROM dishes WHERE restaurant_id IN ({placeholders}) ORDER BY rating DESC, price ASC",
+                rest_ids,
+            ).fetchall()
+            safe_by_rest: dict[str, list[dict[str, Any]]] = {rid: [] for rid in rest_ids}
+            for d in dish_rows:
+                rid = d["restaurant_id"]
+                if len(safe_by_rest[rid]) >= 4:
+                    continue
+                allergens = json.loads(d["allergens_json"])
+                if not is_diet_compatible(user["diet"], d["veg_type"], bool(d["jain_friendly"])):
+                    continue
+                if find_allergen_conflicts(user["allergens"], allergens):
+                    continue
+                safe_by_rest[rid].append(
+                    {
+                        "id": d["id"],
+                        "name": d["name"],
+                        "price": int(d["price"]),
+                        "spice_level": int(d["spice_level"]),
+                        "prep_minutes": int(d["prep_minutes"]),
+                        "rating": float(d["rating"]),
+                    }
+                )
+            for r in results:
+                r["safe_dish_preview"] = safe_by_rest[r["id"]]
+                r["has_safe_dishes"] = len(safe_by_rest[r["id"]]) > 0
+
         return results
     finally:
         conn.close()
@@ -319,6 +352,7 @@ def add_to_cart(
     quantity: int = 1,
     *,
     replace_cart: bool = False,
+    set_quantity: bool = False,
 ) -> dict[str, Any]:
     if quantity < 1 or quantity > 50:
         raise GuardrailViolation("INVALID_QUANTITY", "Quantity must be between 1 and 50.", 400)
@@ -367,7 +401,9 @@ def add_to_cart(
             "SELECT quantity FROM cart_items WHERE user_id = ? AND dish_id = ?",
             (user["id"], dish_row["id"]),
         ).fetchone()
-        new_qty = (int(existing_item["quantity"]) if existing_item else 0) + quantity
+        new_qty = quantity if (set_quantity or replace_cart and not existing_item) else (
+            (int(existing_item["quantity"]) if existing_item else 0) + quantity
+        )
         if new_qty > 50:
             conn.rollback()
             raise GuardrailViolation("INVALID_QUANTITY", "Total quantity for a single dish cannot exceed 50.", 400)
@@ -733,6 +769,66 @@ def list_orders(user: dict[str, Any]) -> list[dict[str, Any]]:
             (user["id"],),
         ).fetchall()
         return [_fetch_order_detail(conn, user["id"], r["id"]) for r in rows]
+    finally:
+        conn.close()
+
+
+def get_user_preferences(user: dict[str, Any]) -> dict[str, Any]:
+    """Summarize past non-cancelled orders for G2 preference memory ('your usual?')."""
+    conn = get_connection()
+    try:
+        rest_rows = conn.execute(
+            """
+            SELECT o.restaurant_id, r.name AS restaurant_name, COUNT(*) AS order_count,
+                   ROUND(AVG(o.total_amount)) AS avg_spend
+            FROM orders o
+            JOIN restaurants r ON r.id = o.restaurant_id
+            WHERE o.user_id = ? AND o.status != 'CANCELLED'
+            GROUP BY o.restaurant_id, r.name
+            ORDER BY order_count DESC, MAX(o.created_at) DESC
+            LIMIT 3
+            """,
+            (user["id"],),
+        ).fetchall()
+
+        dish_rows = conn.execute(
+            """
+            SELECT oi.dish_id, oi.dish_name, SUM(oi.quantity) AS total_qty
+            FROM order_items oi
+            JOIN orders o ON o.id = oi.order_id
+            WHERE o.user_id = ? AND o.status != 'CANCELLED'
+            GROUP BY oi.dish_id, oi.dish_name
+            ORDER BY total_qty DESC
+            LIMIT 5
+            """,
+            (user["id"],),
+        ).fetchall()
+
+        total_orders = conn.execute(
+            "SELECT COUNT(*) FROM orders WHERE user_id = ? AND status != 'CANCELLED'",
+            (user["id"],),
+        ).fetchone()[0]
+
+        return {
+            "total_completed_orders": int(total_orders),
+            "favorite_restaurants": [
+                {
+                    "restaurant_id": r["restaurant_id"],
+                    "name": r["restaurant_name"],
+                    "order_count": int(r["order_count"]),
+                    "avg_spend": int(r["avg_spend"]),
+                }
+                for r in rest_rows
+            ],
+            "favorite_dishes": [
+                {
+                    "dish_id": d["dish_id"],
+                    "name": d["dish_name"],
+                    "total_qty": int(d["total_qty"]),
+                }
+                for d in dish_rows
+            ],
+        }
     finally:
         conn.close()
 
