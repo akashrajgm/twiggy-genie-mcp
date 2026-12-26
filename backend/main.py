@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, Query
+import anyio
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend import agent, commerce, config
 from backend.auth import (
@@ -281,6 +283,54 @@ def api_place_order(
 def api_list_orders(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     orders = commerce.list_orders(current_user)
     return {"orders": orders, "count": len(orders)}
+
+
+@api_app.get("/api/orders/usual")
+def api_user_preferences(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    """G2 Bonus: Return past-order preference memory ('your usual?')."""
+    return commerce.get_user_preferences(current_user)
+
+
+@api_app.get("/api/orders/{order_id}/events")
+async def api_order_events(
+    order_id: str,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    max_events: int = Query(default=1, ge=1, le=20),
+    poll_seconds: float = Query(default=3.0, ge=0.1, le=15.0),
+) -> StreamingResponse:
+    """G3 Bonus: Stream live order lifecycle updates over Server-Sent Events (SSE)."""
+    # Verify ownership & existence off the event loop (returns clean 404 before opening stream)
+    initial = await anyio.to_thread.run_sync(commerce.track_order, current_user, order_id)
+
+    async def event_generator():
+        last_status = None
+        for idx in range(max_events):
+            if await request.is_disconnected():
+                break
+            try:
+                current = (
+                    initial
+                    if idx == 0
+                    else await anyio.to_thread.run_sync(commerce.track_order, current_user, order_id)
+                )
+            except GuardrailViolation as exc:
+                err_payload = {"error": exc.code, "detail": exc.message}
+                yield f"event: error\ndata: {json.dumps(err_payload)}\n\n"
+                break
+            if current["status"] != last_status or idx == 0:
+                last_status = current["status"]
+                yield f"event: order_status\ndata: {json.dumps(current)}\n\n"
+            if current["status"] in ("DELIVERED", "CANCELLED"):
+                break
+            if idx + 1 < max_events:
+                await asyncio.sleep(poll_seconds)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @api_app.get("/api/orders/{order_id}")
