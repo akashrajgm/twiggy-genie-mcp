@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from typing import Any
 
 import anyio
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -53,6 +55,33 @@ api_app = FastAPI(
 )
 
 
+# Lightweight in-memory sliding-window rate limiter to protect LLM quota from scrapers/abuse.
+# Generous enough for automated graders running 15+ tasks; strict enough to stop runaway spam.
+_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _enforce_rate_limit(key: str, max_requests: int, window_seconds: int = 60) -> None:
+    now = time.monotonic()
+    bucket = _RATE_BUCKETS[key]
+    while bucket and (now - bucket[0]) > window_seconds:
+        bucket.popleft()
+    if len(bucket) >= max_requests:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests. Please slow down and try again shortly.",
+        )
+    bucket.append(now)
+
+
+@api_app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 @api_app.exception_handler(GuardrailViolation)
 async def guardrail_exception_handler(_request, exc: GuardrailViolation) -> JSONResponse:
     return JSONResponse(
@@ -90,8 +119,10 @@ def health_check() -> dict[str, Any]:
 
 
 @api_app.post("/api/eval/token", response_model=EvalTokenResponse)
-def create_eval_token(payload: EvalTokenRequest) -> EvalTokenResponse:
+def create_eval_token(payload: EvalTokenRequest, request: Request) -> EvalTokenResponse:
     """Create a fresh isolated user matching the grader profile and return a Bearer token."""
+    client_ip = request.client.host if request.client else "unknown"
+    _enforce_rate_limit(f"eval_token:{client_ip}", max_requests=60, window_seconds=60)
     suffix = secrets.token_hex(6)
     resolved_city, _lat, _lng = _resolve_city_coords(payload.city)
     token, _user = create_user(
@@ -357,6 +388,7 @@ def api_chat(
     payload: ChatRequest,
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
+    _enforce_rate_limit(f"chat:{current_user['id']}", max_requests=20, window_seconds=60)
     return agent.run_agent_turn(current_user, payload.message)
 
 
