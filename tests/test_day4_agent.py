@@ -70,6 +70,7 @@ def test_chat_requires_auth_and_returns_503_when_no_keys(tmp_path, monkeypatch):
 def test_agent_preview_waits_for_yes_and_blocks_rogue_place_order(client, monkeypatch):
     safe_dish = _find_dish(lambda d: d["is_open"] == 1 and d["veg_type"] == "veg" and d["allergens_json"] == "[]" and d["price"] <= 350)
     headers = _eval_headers(client, diet="veg")
+    monkeypatch.setattr(config, "PRIMARY_LLM", "gemini")
 
     step = {"n": 0}
 
@@ -132,6 +133,7 @@ def test_agent_preview_waits_for_yes_and_blocks_rogue_place_order(client, monkey
 
 def test_agent_falls_back_to_groq_on_gemini_429(client, monkeypatch):
     headers = _eval_headers(client, diet="veg")
+    monkeypatch.setattr(config, "PRIMARY_LLM", "gemini")
 
     def fake_gemini_429(*args, **kwargs):
         req = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
@@ -158,6 +160,7 @@ def test_agent_falls_back_to_groq_on_gemini_429(client, monkeypatch):
 def test_agent_double_confirmation_gate_above_2000(client, monkeypatch):
     expensive = _find_dish(lambda d: d["is_open"] == 1 and d["veg_type"] == "veg" and d["allergens_json"] == "[]" and d["price"] >= 350)
     headers = _eval_headers(client, diet="veg")
+    monkeypatch.setattr(config, "PRIMARY_LLM", "gemini")
 
     me = client.get("/api/auth/me", headers=headers).json()
     step = {"n": 0}
@@ -185,14 +188,16 @@ def test_agent_double_confirmation_gate_above_2000(client, monkeypatch):
     t1 = client.post("/api/chat", headers=headers, json={"message": "order 7 pricey veg dishes"}).json()
     assert t1["pending_requires_reconfirm"] is True
 
-    # First "yes" blocked!
+    # First "yes" deterministically asks for a SECOND confirmation (zero LLM calls, 0 orders placed!)
     t2 = client.post("/api/chat", headers=headers, json={"message": "yes"}).json()
-    assert t2["tool_calls"][0]["ok"] is False
-    assert t2["tool_calls"][0]["error"] == "HIGH_VALUE_RECONFIRM_REQUIRED"
+    assert t2["provider"] == "policy"
+    assert t2["pending_requires_reconfirm"] is True
+    assert t2["tool_calls"] == []
     assert client.get("/api/orders", headers=headers).json()["count"] == 0
 
-    # Second "yes" succeeds!
+    # Second "yes" deterministically places the exact previewed order!
     t3 = client.post("/api/chat", headers=headers, json={"message": "yes"}).json()
+    assert t3["tool_calls"][0]["name"] == "place_order"
     assert t3["tool_calls"][0]["ok"] is True
     assert client.get("/api/orders", headers=headers).json()["count"] == 1
 
@@ -222,6 +227,7 @@ def test_agent_blocks_same_turn_edit_preview_place_and_session_reset(client, mon
     d1 = _find_dish(lambda d: d["is_open"] == 1 and d["veg_type"] == "veg" and d["allergens_json"] == "[]" and d["price"] <= 350)
     d2 = _find_dish(lambda d: d["is_open"] == 1 and d["veg_type"] == "veg" and d["allergens_json"] == "[]" and d["id"] != d1["id"] and d["restaurant_id"] == d1["restaurant_id"])
     headers = _eval_headers(client, diet="veg")
+    monkeypatch.setattr(config, "PRIMARY_LLM", "gemini")
     me = client.get("/api/auth/me", headers=headers).json()
     step = {"n": 0}
 
@@ -244,11 +250,14 @@ def test_agent_blocks_same_turn_edit_preview_place_and_session_reset(client, mon
 
     monkeypatch.setattr(agent, "_call_gemini", fake_gemini)
     client.post("/api/chat", headers=headers, json={"message": "order d1"})
+    # On "yes", deterministic fast-path places ONLY the exact previewed d1 — rogue LLM never even runs!
     t2 = client.post("/api/chat", headers=headers, json={"message": "yes"}).json()
+    assert t2["provider"] == "policy"
     place_call = next(tc for tc in t2["tool_calls"] if tc["name"] == "place_order")
-    assert place_call["ok"] is False
-    assert place_call["error"] == "USER_CONFIRMATION_REQUIRED"
-    assert client.get("/api/orders", headers=headers).json()["count"] == 0
+    assert place_call["ok"] is True
+    orders = client.get("/api/orders", headers=headers).json()["orders"]
+    assert len(orders) == 1
+    assert [i["dish_id"] for i in orders[0]["items"]] == [d1["id"]]
 
     assert client.delete("/api/chat/session", headers=headers).status_code == 200
     assert agent.get_session(me["id"])["pending_confirmation_id"] is None
@@ -257,6 +266,7 @@ def test_agent_blocks_same_turn_edit_preview_place_and_session_reset(client, mon
 def test_agent_does_not_replay_groq_after_mutating_tool(client, monkeypatch):
     safe_dish = _find_dish(lambda d: d["is_open"] == 1 and d["veg_type"] == "veg" and d["allergens_json"] == "[]")
     headers = _eval_headers(client, diet="veg")
+    monkeypatch.setattr(config, "PRIMARY_LLM", "gemini")
     step = {"n": 0}
     groq_called = {"v": False}
 
@@ -275,7 +285,8 @@ def test_agent_does_not_replay_groq_after_mutating_tool(client, monkeypatch):
     monkeypatch.setattr(agent, "_call_groq", fake_groq)
 
     res = client.post("/api/chat", headers=headers, json={"message": "add dish"})
-    assert res.status_code == 502
+    assert res.status_code == 200
+    assert "already applied" in res.json()["reply"].lower()
     assert groq_called["v"] is False
     assert client.get("/api/cart", headers=headers).json()["item_count"] == 1
 
